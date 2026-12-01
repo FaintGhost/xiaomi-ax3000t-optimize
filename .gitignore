@@ -1,0 +1,8 @@
+.DS_Store
+*.bak
+*.log
+*.tmp
+id_rsa*
+*.pem
+*.key
+.env
