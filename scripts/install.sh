@@ -3,7 +3,7 @@
 # Run on the Xiaomi AX3000T (RD03) router via SSH.
 #
 # Usage:
-#   sh install.sh                    # Core only (IRQ split, RFS, sysctl, HQoS fix, cron watchdog) - zero downtime
+#   sh install.sh                    # Core only (IRQ split, RFS, sysctl, cron watchdog) - zero downtime
 #   sh install.sh --dnsmasq          # Core + dnsmasq cache/concurrency tuning - zero downtime
 #   sh install.sh --all              # Core + --dnsmasq + 2.4GHz interference scan - zero downtime
 #   sh install.sh --pppoe-mtu-1492   # Also test PPPoE MRU 1492 with 25s auto-rollback (5-15s WAN blip)
@@ -92,7 +92,7 @@ uci set firewall.router_opt.reload='1'
 uci commit firewall
 echo "[+] Registered UCI firewall.router_opt include"
 
-# 5. Add persistent cron watchdog (guards against S98miqos & hotplug smp.sh resets)
+# 5. Add persistent cron watchdog (guards against hotplug smp.sh resets)
 CRON_FILE="/etc/crontabs/root"
 touch "$CRON_FILE"
 if ! grep -q '/data/router_opt.sh check' "$CRON_FILE" 2>/dev/null; then
@@ -105,7 +105,7 @@ fi
 
 # 6. Apply runtime optimizations immediately
 /data/router_opt.sh apply
-echo "[+] Applied IRQ affinity, RFS, queues, sysctl, and HWNAT HQoS tuning"
+echo "[+] Applied IRQ affinity, RFS, queues, and sysctl tuning"
 
 # 7. Optional: dnsmasq tuning
 if [ "$DO_DNSMASQ" -eq 1 ]; then

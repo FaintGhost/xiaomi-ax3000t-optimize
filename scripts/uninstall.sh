@@ -19,9 +19,8 @@ fi
 echo "[*] Removing /data/router_opt.sh and runtime marker..."
 rm -f /data/router_opt.sh /tmp/.router_opt_settled
 
-echo "[*] Restoring stock IRQ affinity and HWNAT HQoS defaults..."
+echo "[*] Restoring stock IRQ affinity..."
 [ -x /usr/sbin/smp.sh ] && /usr/sbin/smp.sh 2>/dev/null || true
-[ -x /sbin/mtkhqos ] && /sbin/mtkhqos disable 2>/dev/null || true
 
 echo ""
 echo "[Done] Runtime optimizations removed."

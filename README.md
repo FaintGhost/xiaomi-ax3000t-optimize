@@ -2,7 +2,7 @@
 
 **小米路由器 AX3000T（`RD03` / MT7981B）官方固件底层网络优化方案**
 
-在不刷第三方固件、**完整保留 MTK 硬件加速（HWNAT + IPv6 HWNAT + WED 无线卸载）与官方双机/多机 Mesh** 的前提下，通过持久化脚本修复官方固件的 5 处底层默认缺陷。
+在不刷第三方固件、**完整保留 MTK 硬件加速（HWNAT + IPv6 HWNAT + WED 无线卸载）与官方双机/多机 Mesh** 的前提下，通过持久化脚本修复官方固件的 5 处底层默认瓶颈。
 
 > **适用前提**：设备已自行开启 SSH 权限（本仓库**不包含**任何解锁 SSH 或绕过固件权限的工具/漏洞脚本）。
 > 实测环境：Xiaomi AX3000T（硬件代号 `RD03`，MT7981B 双核 ARMv8 / 256MB RAM），官方固件 `1.0.98`（Linux `5.4.171`），60+ 在线终端 + 双机官方 Mesh。
@@ -13,12 +13,11 @@
 
 | 优化项 | 官方固件默认问题 | 本方案优化 | 实测效果 |
 | :--- | :--- | :--- | :--- |
-| **1. IRQ 双核分流 + RFS** | `/usr/sbin/smp.sh` 将中断亲和性设为 `3`（`0-1`），在 ARM GICv3 上导致 **Wi-Fi（WED）和千兆有线（GMAC）100% 中断挤在 CPU0，CPU1 长期为 0**；RFS 未开（`rps_flow_cnt=0`）；`pppoe-wan` `txqueuelen=3` | Wi-Fi/WED IRQ 固定 **CPU0**，有线 GMAC IRQ 固定 **CPU1**；开启 RFS（`16384 / 4096`）；提升 `netdev_max_backlog=4096`、`netdev_budget=600`、`pppoe-wan qlen=1000` | 原 5 天累计软中断丢包 16 万+；优化后双核负载均衡，**软中断丢包与 `time_squeeze` 增量归零** |
-| **2. 关闭 HWNAT 幽灵 HQoS** | 即使后台关闭了 QoS（`miqos.settings.enabled=0`），`/sbin/mtkhqos` 仍将 `/sys/kernel/debug/hnat/qos_toggle` 置为 `1`；接入设备超过 MAC-QID 槽位后，内核每几秒刷屏 `hnat_dmac_map_qid full!!!` | 在 `miqos` 关闭时同步关闭 `qos_toggle=0`（**保留** `hook_toggle=1`、`ipv6_toggle=1`、`WHNAT=1` 全速硬件转发） | **`hnat_dmac_map_qid full!!!` 告警彻底归零**，HWNAT 硬件流表保持正常绑定 |
-| **3. `dnsmasq` 缓存与并发** | 未设置 `cachesize`（默认仅 **150 条**），数十台设备瞬间刷爆缓存；同时默认开启 `allservers=1`，每次解析并发轰炸全部上游 DNS | `cachesize=4096`、`dnsforwardmax=300`、`min_cache_ttl=60`、`allservers=0`（仅多占 ~400KB 内存） | 命中率显著提升，减少上游重复查询 |
-| **4. PPPoE MRU `1480` → `1492`** | 官方默认 `mru=1480` 偏保守，与常见旁路由/标准 PPPoE `1492`（MSS `1452`）存在 12 字节错配 | 可选切换 `wan.mru=1492`，**内置 25 秒路由器端自动回滚**（若运营商不支持或大包不通，自动退回原值，不会断网失联） | 支持的宽带可稳定通过 **1492B 不分片包（DF）**，减少分片开销 |
-| **5. 内核路由与 TCP 细节** | `send_redirects=1`（搭配单臂旁路由时可能产生不必要的 ICMP 重定向）、`tcp_slow_start_after_idle=1`、`tcp_fastopen=1`、`vm.swappiness=80`（无 Swap） | `send_redirects=0`、`tcp_slow_start_after_idle=0`、`tcp_fastopen=3`、`tcp_rmem/wmem` 上限对齐 `4MB`、`vm.swappiness=0` | 空闲后恢复传输更跟手，与旁路由协同更干净 |
-| **6. 2.4GHz 干扰扫描（只读辅助）** | 自动信道常踩进非正交重叠信道（如信道 10）+ 40MHz 频宽，导致 IoT 智能家居丢包率高（实测 PER > 8%） | 内置 2.4GHz 邻区评分扫描，辅助在官方后台固定最干净的 **1 / 6 / 11 信道 + 20MHz** | 显著降低 2.4G 发包重传与 IoT 偶发掉线 |
+| **1. IRQ 双核分流 + RFS** | `/usr/sbin/smp.sh` 将中断亲和性设为 `3`（`0-1`），在 ARM GICv3 上导致 **Wi-Fi（WED）和千兆有线（GMAC）100% 中断挤在 CPU0，CPU1 长期为 0**；RFS 未开（`rps_flow_cnt=0`）；`pppoe-wan` `txqueuelen=3` | Wi-Fi/WED IRQ 固定 **CPU0**，有线 GMAC IRQ 固定 **CPU1**；开启 RFS（`16384 / 4096`）；提升 `netdev_max_backlog=4096`、`netdev_budget=600`、`pppoe-wan qlen=1000` | 原 5 天累计软中断丢包 16 万+；优化后双核负载均衡，**持续 1 小时+ 网卡及双核软中断丢包增量均为 `0`** |
+| **2. `dnsmasq` 缓存与并发** | 未设置 `cachesize`（默认仅 **150 条**），数十台设备瞬间刷爆缓存；同时默认开启 `allservers=1`，每次解析并发轰炸全部上游 DNS | `cachesize=4096`、`dnsforwardmax=300`、`min_cache_ttl=60`、`allservers=0`（仅多占 ~400KB 内存） | 命中率显著提升，减少上游重复查询 |
+| **3. PPPoE MRU `1480` → `1492`** | 官方默认 `mru=1480` 偏保守，与常见旁路由/标准 PPPoE `1492`（MSS `1452`）存在 12 字节错配 | 可选切换 `wan.mru=1492`，**内置 25 秒路由器端自动回滚**（若运营商不支持或大包不通，自动退回原值，不会断网失联） | 支持的宽带可稳定通过 **1492B 不分片包（DF）**，减少分片开销 |
+| **4. 内核路由与 TCP 细节** | `send_redirects=1`（搭配单臂旁路由时可能产生不必要的 ICMP 重定向）、`tcp_slow_start_after_idle=1`、`tcp_fastopen=1`、`vm.swappiness=80`（无 Swap） | `send_redirects=0`、`tcp_slow_start_after_idle=0`、`tcp_fastopen=3`、`tcp_rmem/wmem` 上限对齐 `4MB`、`vm.swappiness=0` | 空闲后恢复传输更跟手，与旁路由协同更干净 |
+| **5. 2.4GHz 干扰扫描（只读辅助）** | 自动信道常踩进非正交重叠信道（如信道 10）+ 40MHz 频宽，导致 IoT 智能家居误码率高 | 内置 2.4GHz 邻区评分扫描，辅助在官方后台固定最干净的 **1 / 6 / 11 信道 + 20MHz** | 实测 2.4G `Rx CRC PER` 从 **3.4% 降至 0.3%**（降幅 10 倍+），IoT 更稳 |
 
 ---
 
@@ -49,7 +48,7 @@ ssh -o HostKeyAlgorithms=+ssh-rsa root@192.168.31.1 sh -s < scripts/audit.sh
 
 重点关注体检输出中的：
 - **IRQ Affinity & 5 秒增量**：观察有线中断是否全部挤在 CPU0；
-- **`dmesg hnat_dmac_map_qid_full_count`**：是否存在 HQoS 队列映射溢出刷屏；
+- **HWNAT 状态**：确认 `hook_toggle=1`、`hnat_entry_lines > 0`；
 - **2.4GHz Channel Interference Score**：看 1 / 6 / 11 中哪个信道最干净。
 
 ### 2. 上传并安装优化
@@ -107,14 +106,11 @@ sh /tmp/uninstall.sh
 
 ## 持久化与防覆写机制（为什么重启不会失效？）
 
-AX3000T 官方固件的 `/etc` 挂载在易失的 **`ramfs`**，只有 `/data`、`/etc/config`、`/etc/crontabs`、`/etc/ppp` 位于持久化的 **UBIFS (`ubi1:cfg`)** 分区。此外官方固件存在两处运行时覆写竞争：
-
-1. 开机末期 `S98miqos`（远晚于 `S19firewall`）会调用 `/sbin/mtkhqos`，把 `qos_toggle` 写回 `1`；
-2. 网卡热插拔时 `/etc/hotplug.d/net/00-sysctl` 会调用 `/usr/sbin/smp.sh`，把有线 IRQ 亲和性写回 `3`。
+AX3000T 官方固件的 `/etc` 挂载在易失的 **`ramfs`**，只有 `/data`、`/etc/config`、`/etc/crontabs`、`/etc/ppp` 位于持久化的 **UBIFS (`ubi1:cfg`)** 分区。此外网卡热插拔时 `/etc/hotplug.d/net/00-sysctl` 会调用 `/usr/sbin/smp.sh`，把有线 IRQ 亲和性覆写回 `3`。
 
 本方案通过**三层持久化**彻底解决：
 1. **脚本落盘 `/data/router_opt.sh`**，UCI 配置落盘 `/etc/config/{firewall,dhcp,network}`；
-2. **`firewall.router_opt` include 钩子**：开机或防火墙/WAN 重载时自动执行，并在 65 秒后补套一次兜住 `S98miqos`；
+2. **`firewall.router_opt` include 钩子**：开机或防火墙/WAN 重载时自动执行，并在 65 秒后补套一次兜住开机热插拔；
 3. **持久化 Cron 轻量自愈**（`/etc/crontabs/root`：`*/5 * * * * /data/router_opt.sh check`）：参数正常时 5ms 内静默退出、不写 `/sys`、不刷 `dmesg`；一旦被热插拔或重启重置，自动恢复。
 
 ### 可选自定义参数
@@ -128,7 +124,6 @@ NETDEV_MAX_BACKLOG=4096
 NETDEV_BUDGET=600
 PPPOE_TXQLEN=1000
 DISABLE_SEND_REDIRECTS=1       # 若无旁路由也可保持 1，或设为 0
-DISABLE_HQOS_WHEN_MIQOS_OFF=1  # 若未来开启官方 MiQoS，脚本会自动跳过关闭 HQoS
 BOOT_DELAY_SECONDS=65
 ```
 
@@ -144,8 +139,9 @@ BOOT_DELAY_SECONDS=65
    - **不需要**。Mesh 子节点运行在纯 L2 AP/桥接模式，不承担 PPPoE、NAT/HWNAT、DHCP、dnsmasq；Wi-Fi 参数会由主路由自动同步，`install.sh` 也内置了子节点检测防护。
 3. **关于 `load average` 恒定约 `1.0`**：
    - 官方固件中 MTK WED 无线卸载内核线程 `wed_task0` 默认处于不可中断睡眠（`D` 状态），会导致 `uptime` 的 `load average` 恒定 `+1.0`，属于 MTK 驱动正常现象，并非高负载。
-4. **不要开启官方 QoS**：
-   - 保持 `miqos` 关闭可确保 MTK HWNAT 硬件加速满速运行。
+4. **不要开启官方 QoS，也不要强行关闭 `/sys/kernel/debug/hnat/qos_toggle`**：
+   - 保持后台 `MiQoS` 关闭可确保 MTK HWNAT 满速运行（官方通过 `qos_toggle=1` + 2.5Gbps 不限速 QDMA 队列转发）；
+   - 当接入设备较多（>32 台）时，`dmesg` 可能出现 `hnat_dmac_map_qid full!!!`，这只是超出 MAC-QID 映射槽位后回退走默认 2.5Gbps 不限速队列 `qid=0` 的提示日志，**不影响 HWNAT 硬件转发与网速**，强行设 `qos_toggle=0` 既无法消除该日志，也会偏离原厂数据通路，因此本方案刻意保持原厂默认不动。
 
 ---
 

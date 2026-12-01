@@ -4,7 +4,7 @@
 #
 # Usage:
 #   /data/router_opt.sh apply   # Apply all runtime optimizations immediately
-#   /data/router_opt.sh fw      # Invoked by fw3 include (applies now + delayed re-apply after S98miqos)
+#   /data/router_opt.sh fw      # Invoked by fw3 include (applies now + delayed re-apply after boot hotplug)
 #   /data/router_opt.sh check   # Fast idempotent watchdog for cron (exits silently if already tuned)
 #   /data/router_opt.sh status  # Show live IRQ, softnet, RFS, HWNAT, PPPoE, and sysctl status
 
@@ -19,7 +19,6 @@ NETDEV_MAX_BACKLOG=4096
 NETDEV_BUDGET=600
 PPPOE_TXQLEN=1000
 DISABLE_SEND_REDIRECTS=1
-DISABLE_HQOS_WHEN_MIQOS_OFF=1
 BOOT_DELAY_SECONDS=65
 
 [ -r "$CONF" ] && . "$CONF"
@@ -76,21 +75,10 @@ apply_sysctl() {
   sysctl -w vm.swappiness=0 >/dev/null 2>&1 || true
 }
 
-apply_hnat_hqos() {
-  # Keep MTK HWNAT + IPv6 HWNAT + WED fully enabled.
-  # Only disable HQoS MAC-QID mapping when MiQoS is disabled, preventing "hnat_dmac_map_qid full!!!" spam
-  # on LANs with >16-32 devices.
-  if [ "$DISABLE_HQOS_WHEN_MIQOS_OFF" = "1" ] && [ "$(uci -q get miqos.settings.enabled)" = "0" ]; then
-    [ -w /proc/sys/net/hwqos/enable ] && echo 0 > /proc/sys/net/hwqos/enable 2>/dev/null || true
-    [ -w /sys/kernel/debug/hnat/qos_toggle ] && echo 0 > /sys/kernel/debug/hnat/qos_toggle 2>/dev/null || true
-  fi
-}
-
 apply_all() {
   apply_irq_affinity
   apply_rfs_and_queues
   apply_sysctl
-  apply_hnat_hqos
 
   UP_S=$(awk '{print int($1)}' /proc/uptime 2>/dev/null)
   [ "${UP_S:-0}" -ge 90 ] && touch "$SETTLED_MARK"
@@ -168,7 +156,7 @@ case "$MODE" in
     ;;
   fw|*)
     apply_all
-    # Re-apply after S98miqos and late boot hotplug events finish
+    # Re-apply after late boot hotplug events (/etc/hotplug.d/net/00-sysctl -> smp.sh) finish
     (sleep "$BOOT_DELAY_SECONDS"; /data/router_opt.sh apply) >/dev/null 2>&1 &
     ;;
 esac
